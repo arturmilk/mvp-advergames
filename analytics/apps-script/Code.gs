@@ -30,6 +30,13 @@ function jogosDestaPlanilha_(todos, demos) {
   var out = {}; ids.forEach(function (x) { out[x] = todos[x]; });
   return out;
 }
+// Planilha dos dados: a do próprio projeto (script criado em Extensões › Apps Script da planilha). Num projeto avulso
+// (sem planilha), informe o id dela na propriedade do script PLANILHA_ID (ex.: o projeto "jogos - Demos Montaggio").
+function planilha_() {
+  var id = '';
+  try { id = PropertiesService.getScriptProperties().getProperty('PLANILHA_ID') || ''; } catch (e) {}
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+}
 var COLS = {
   Partidas: ['session_id', 'jogo', 'player_id', 'apelido', 'inicio', 'fim', 'status', 'pontos', 'duracao_s', 'nivel', 'meta',
     'motivo_fim', 'entregas', 'combo_max', 'itens', 'erros', 'salvo_ranking', 'apelido_ranking', 'posicao_ranking',
@@ -47,7 +54,7 @@ var SIMPLE_EVENTS = ['visit', 'register', 'share', 'tutorial'];
 /* ======================= INSTALAÇÃO ======================= */
 // Rode UMA vez pelo editor (menu Executar > setup). Cria as abas e o token do dashboard.
 function setup() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = planilha_();
   Object.keys(COLS).forEach(function (name) { sheet_(ss, name); });
   formulas_(ss);
   var props = PropertiesService.getScriptProperties();
@@ -121,7 +128,7 @@ function doPost(e) {
   try { lock.waitLock(25000); } catch (err) { return json_({ ok: false, error: 'busy' }); }
   var n = 0;
   try {
-    var ss = SpreadsheetApp.getActiveSpreadsheet(), cache = CacheService.getScriptCache();
+    var ss = planilha_(), cache = CacheService.getScriptCache();
     var ctx = { ss: ss, sh: {}, rows: {}, append: { Marcos: [], Eventos: [] } };
     events.forEach(function (ev) {
       try {
@@ -249,7 +256,7 @@ function doGet(e) {
   if (!token || p.token !== token) return json_({ ok: false, error: 'token' });
   if (p.action === 'qr_new') return json_(qrNew_(p));
   if (p.action === 'qr_cancel') return json_(qrCancel_(p));
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), out = { ok: true, sheetUrl: ss.getUrl(), now: new Date().toISOString(), games: GAMES };
+  var ss = planilha_(), out = { ok: true, sheetUrl: ss.getUrl(), now: new Date().toISOString(), games: GAMES };
   Object.keys(COLS).forEach(function (name) {
     var sh = ss.getSheetByName(name);
     out[name.toLowerCase()] = sh ? rows_(sh, COLS[name]) : [];
@@ -333,7 +340,7 @@ function ranking_(p) {
   };
 }
 function rankingMontar_(g) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('Partidas');
+  var ss = planilha_(), sh = ss.getSheetByName('Partidas');
   if (!sh || sh.getLastRow() < 2) return [];
   var cols = COLS.Partidas, ix = {};
   ['session_id', 'jogo', 'player_id', 'apelido', 'fim', 'status', 'pontos', 'duracao_s', 'nivel', 'motivo_fim'].forEach(function (k) { ix[k] = cols.indexOf(k); });
@@ -382,7 +389,7 @@ function qrNew_(p) {
   var lock = LockService.getScriptLock();
   try { lock.waitLock(20000); } catch (err) { return { ok: false, error: 'busy' }; }
   try {
-    var sh = sheet_(SpreadsheetApp.getActiveSpreadsheet(), 'QR'), rows = [];
+    var sh = sheet_(planilha_(), 'QR'), rows = [];
     for (var i = 0; i < n; i++) rows.push([qrCode_(), g, 'novo', now, '', '', '', nota]);
     sh.getRange(sh.getLastRow() + 1, 1, n, rows[0].length).setValues(rows);
     SpreadsheetApp.flush();
@@ -395,7 +402,7 @@ function qrCancel_(p) {
   var lock = LockService.getScriptLock();
   try { lock.waitLock(20000); } catch (err) { return { ok: false, error: 'busy' }; }
   try {
-    var sh = sheet_(SpreadsheetApp.getActiveSpreadsheet(), 'QR'), r = qrFind_(sh, code);
+    var sh = sheet_(planilha_(), 'QR'), r = qrFind_(sh, code);
     if (!r) return { ok: false, error: 'codigo' };
     var st = sh.getRange(r, 3).getValue();
     if (st === 'novo') sh.getRange(r, 3).setValue('cancelado');
@@ -413,7 +420,7 @@ function qrGame_(p, use) {
     try { lock.waitLock(20000); } catch (err) { return { ok: false, error: 'busy' }; }
   }
   try {
-    var sh = sheet_(SpreadsheetApp.getActiveSpreadsheet(), 'QR'), r = qrFind_(sh, code);
+    var sh = sheet_(planilha_(), 'QR'), r = qrFind_(sh, code);
     if (!r) return { ok: true, status: 'invalido' };
     var row = sh.getRange(r, 1, 1, COLS.QR.length).getValues()[0];
     if (row[1] !== g) return { ok: true, status: 'invalido' };
@@ -543,7 +550,7 @@ function painelEntrar_(b) {
 function painelDados_(s, cfg) {
   var games = {};
   cfg.jogos.forEach(function (g) { if (GAMES[g]) games[g] = GAMES[g]; });
-  var ss = SpreadsheetApp.getActiveSpreadsheet(), out = { ok: true, now: new Date().toISOString(), games: games, usuario: painelPublico_(s.login, s.u) };
+  var ss = planilha_(), out = { ok: true, now: new Date().toISOString(), games: games, usuario: painelPublico_(s.login, s.u) };
   Object.keys(COLS).forEach(function (name) {
     var sh = ss.getSheetByName(name);
     var rows = sh ? rows_(sh, COLS[name]).filter(function (r) { return games.hasOwnProperty(r.jogo); }) : [];
@@ -555,7 +562,7 @@ function painelDados_(s, cfg) {
 function painelQrCancel_(cfg, b) {
   var code = String(b.qr || '');
   if (!QR_RE.test(code)) return { ok: false, error: 'codigo' };
-  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('QR'), r = sh ? qrFind_(sh, code) : 0;
+  var sh = planilha_().getSheetByName('QR'), r = sh ? qrFind_(sh, code) : 0;
   if (!r || cfg.jogos.indexOf(sh.getRange(r, 2).getValue()) < 0) return { ok: false, error: 'codigo' };
   return qrCancel_({ qr: code });
 }

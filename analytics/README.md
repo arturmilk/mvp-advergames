@@ -331,7 +331,8 @@ Os jogos podem ler o ranking geral direto da planilha: `GET /exec?action=ranking
 1. Colar o `Code.gs` novo nos **dois** projetos (`jogos` e `jogos - Máquina do Mal`) › salvar › **Implantar › Gerenciar implantações ›
    ✏️ › Versão: Nova versão › Implantar** em cada um (não "Nova implantação": o `/exec` precisa continuar o mesmo). Até isso, o
    Busão mostra "Sem conexão" no ranking e cai no placar do aparelho; os dados das partidas continuam chegando normalmente.
-2. **Planilha das demos:** criar uma planilha nova (ex.: "Demos Montaggio — ranking"), Extensões › Apps Script › colar o mesmo
+2. **Planilha das demos** (feito em 02/12: planilha "Demos Montaggio — ranking" + projeto avulso "jogos - Demos Montaggio", que acha a
+   planilha pela propriedade `PLANILHA_ID`). criar uma planilha nova (ex.: "Demos Montaggio — ranking"), Extensões › Apps Script › colar o mesmo
    `Code.gs`, propriedade do script `JOGOS = demo-a-entrega,demo-happy-hour,demo-fuga-do-poser,demo-busao-do-rock`, rodar `setup`,
    **Implantar › Nova implantação › App da Web** (Executar como: eu; Quem pode acessar: qualquer pessoa) e colar o `/exec` em
    `DEMO_RANKING` no `config.js` de cada demo do portfolio. Enquanto estiver vazio, as demos ficam como antes (placar do aparelho).
