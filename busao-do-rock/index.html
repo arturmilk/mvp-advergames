@@ -287,6 +287,11 @@ label.lbl { display: block; text-align: left; font-weight: 800; font-size: 13px;
 .invite p { margin: 0; font-weight: 800; font-size: 14px; }
 #bRetry { background: linear-gradient(180deg, #FFE45A, #FF9F1A 55%, #C84A00); color: #000; text-shadow: none; }
 
+/* Ranking público */
+.go-rk { margin: 6px 0 0; font-size: 14px; font-weight: 800; min-height: 1em; }
+.go-rk:empty { display: none; }
+.rank-wrap .loading, .rank-wrap .offline { padding: 14px 10px; font-weight: 700; font-size: 13px; text-align: center; }
+.rank-note { font-size: 11.5px; opacity: .75; margin: 4px 0 0; }
 /* Ranking */
 .rank-wrap { max-height: 56vh; overflow-y: auto; margin: 8px -6px 0; border-radius: 12px; background: #fff; border: 2px solid #000; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -491,6 +496,23 @@ tr.me td:first-child { box-shadow: inset 4px 0 0 var(--blood); }
     </div>
   </section>
 
+  <!-- Apelido antes da 1ª partida (ranking público: toda partida entra no ranking geral) -->
+  <section class="screen dim" id="nickgate">
+    <div class="card">
+      <h2 id="ngTitle">Seu nome no ranking</h2>
+      <p id="ngText" style="font-size:13.5px"></p>
+      <form id="ngForm" autocomplete="off">
+        <label class="lbl" for="ngIn">Apelido (até 6 letras ou números)</label>
+        <div class="nick">
+          <input id="ngIn" maxlength="6" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="ROCK" aria-describedby="ngErr">
+          <button class="btn" type="submit" id="ngGo">Bora!</button>
+        </div>
+        <p class="err" id="ngErr" role="alert"></p>
+      </form>
+      <button class="btn ghost small" id="ngBack">Voltar</button>
+    </div>
+  </section>
+
   <!-- Fim de jogo -->
   <section class="screen dim" id="gameover">
     <div class="card go-card">
@@ -501,6 +523,7 @@ tr.me td:first-child { box-shadow: inset 4px 0 0 var(--blood); }
         <div class="go-score" id="goScore">0</div>
         <div class="goal-badge" id="goGoal"></div>
         <div id="goRec" class="newrec" style="margin-top:6px"></div>
+        <p id="goRk" class="go-rk" aria-live="polite"></p>
         <div class="stats">
           <div><b id="goLeg">0/10</b><span>lendas</span></div>
           <div><b id="goTime">0:00</b><span>tempo</span></div>
@@ -511,7 +534,7 @@ tr.me td:first-child { box-shadow: inset 4px 0 0 var(--blood); }
       <div>
         <button class="btn" id="bRetry"></button>
         <form id="saveForm" autocomplete="off" class="invite">
-          <p>Grave seu apelido no ranking!</p>
+          <p id="svAsk">Grave seu apelido no ranking!</p>
           <label class="lbl" for="nickIn">Apelido (até 6 letras ou números)</label>
           <div class="nick">
             <input id="nickIn" maxlength="6" inputmode="text" autocapitalize="characters" spellcheck="false" placeholder="ROCK" aria-describedby="nickErr">
@@ -542,7 +565,7 @@ tr.me td:first-child { box-shadow: inset 4px 0 0 var(--blood); }
   <section class="screen dim" id="rankings">
     <div class="card">
       <h2>Ranking</h2>
-      <p style="font-size:13px">Top <span id="rkTop">50</span> deste aparelho</p>
+      <p style="font-size:13px" id="rkSub">Top <span id="rkTop">50</span> deste aparelho</p>
       <div class="rank-wrap" id="rkList"></div>
       <p id="rkMine" style="font-size:13px;font-weight:800"></p>
       <button class="btn" id="bRkBack">Voltar</button>
@@ -609,11 +632,13 @@ tr.me td:first-child { box-shadow: inset 4px 0 0 var(--blood); }
 <script src="soft-fullscreen.js"></script>
 <script src="analytics.js"></script>
 <script src="ticket.js"></script>
+<script src="ranking-publico.js"></script>
 <script src="montaggio-selo.js"></script>
 <script>
 (() => {
 'use strict';
 const C = window.CONFIG, K = C.storageKeys, T = C.texts, B = C.bus, CT = C.city;
+const PR = window.PublicRanking || { enabled: false, load: () => Promise.resolve({ ok: false, list: [], offline: true }) };
 const RA = window.RoverAnalytics || { init() {}, start() {}, progress() {}, level() {}, end() {}, saved() {}, event() {} };
 // sem o ticket.js (bloqueado ou falhou ao carregar): jogo que exige QR não começa (antes liberava)
 const TK = window.RoverTicket || { init() {}, allowStart: () => !(window.CONFIG && window.CONFIG.ticket && window.CONFIG.ticket.required) };
@@ -1471,6 +1496,7 @@ function endGame(reason) {
   RA.end({ score: G.score, sec: G.elapsed, level: G.rescued, title, reason, items: G.rescued, misses: G.crashes, maxCombo: G.rescued, nick: player().nick || '' });
   const pl = player(); G.newRecord = G.score > (pl.best || 0) && G.score > 0;
   if (G.newRecord) { pl.best = G.score; store.set(K.player, pl); }
+  if (publicRank() && pl.nick && G.score > 0) autoSave(pl.nick, title);
   setTimeout(() => { if (G.state === 'over') showGameOver(); }, reason === 'vitoria' ? 4200 : reason === 'tempo' ? 2400 : 300);
 }
 function goalFor(score) { let n = C.goals[0].name; for (const g of C.goals) if (score >= g.min) n = g.name; return n; }
@@ -1729,9 +1755,29 @@ function buildStatic() {
 // COMEÇAR: tela cheia + áudio + partida (o navegador só libera os dois dentro do toque).
 // A tela cheia (1º toque, trava de paisagem, aviso do iPhone) mora no fullscreen.js, com as opções em CONFIG.fullscreen.
 function goFullscreen() { if (window.GameFullscreen) GameFullscreen.enter(); }
+// Ranking público: quem ainda não tem apelido escolhe um antes da 1ª partida, e toda partida terminada entra no ranking geral
+const RK = C.ranking || {};
+const publicRank = () => RK.public !== false && PR.enabled;
+const needNick = () => publicRank() && RK.askNickFirst !== false && !player().nick;
 function startFlow() {
   if (hasPlayed()) { toast(playedMsg(), 1800); return goTitle(); }
+  if (needNick()) return showNickGate();
   goFullscreen(); Sound.unlock(); Sound.sfx('click'); newGame();
+}
+function showNickGate() {
+  Sound.unlock(); Sound.sfx('click');
+  $('#ngText').textContent = T.nickGateText || '';
+  $('#ngIn').value = ''; $('#ngErr').textContent = '';
+  showScreen('nickgate');
+  if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('#ngIn').focus(), 60);
+}
+function nickGateGo(e) {
+  e.preventDefault();
+  const raw = $('#ngIn').value, err = nickError(raw);
+  if (err) { $('#ngErr').textContent = err; Sound.sfx('bad'); return; }
+  const pl = player(); pl.nick = raw.trim().toUpperCase(); store.set(K.player, pl);
+  $('#ngIn').blur();
+  startFlow();   // ainda dentro do toque: a tela cheia e o áudio continuam liberados
 }
 function showGameOver() {
   setHud(false); hideTalk(); showScreen('gameover');
@@ -1759,13 +1805,22 @@ function showGameOver() {
   $('#bRetry').style.display = canRetry() ? '' : 'none';
   const pl = player(); $('#nickIn').value = pl.nick || ''; $('#nickErr').textContent = '';
   $('#saveForm').style.display = G.score > 0 && !G.saved ? '' : 'none'; $('#bSave').disabled = false;
+  $('#svAsk').textContent = publicRank() ? 'Grave seu apelido no ranking geral!' : 'Grave seu apelido no ranking!';
+  showMyPos();
 }
 function saveScore(e) {
   e.preventDefault();
-  if (G.saved) return;
   const raw = $('#nickIn').value, err = nickError(raw);
   if (err) { $('#nickErr').textContent = err; Sound.sfx('bad'); return; }
   const nick = raw.trim().toUpperCase();
+  if (G.saved) {   // ranking público: troca de apelido (vale para o jogador inteiro no ranking geral)
+    if (!G.entry) return;
+    const pl = player(); pl.nick = nick; store.set(K.player, pl);
+    const a = LB.all(), it = a.find(x => x.id === G.entry.id); if (it) { it.nickname = nick; store.set(K.leaderboard, a); }
+    RA.saved({ nick, rank: null }); Sound.sfx('save');
+    $('#saveForm').style.display = 'none';
+    showMyPos(); return;
+  }
   const title = G.endReason === 'vitoria' ? C.winTitle : goalFor(G.score);
   const entry = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), nickname: nick, score: G.score, level: title,
     date: new Date().toISOString(), legends: G.rescued, duration: Math.round(G.elapsed), win: G.endReason === 'vitoria' };
@@ -1779,8 +1834,30 @@ function saveScore(e) {
   $('#svGoal').textContent = `${fmt(G.score)} pts · ${title}`;
   showScreen('saved');
 }
+// ranking público: a partida já foi para a planilha com o apelido (evento end); aqui só marca como salva e guarda no placar local
+function autoSave(nick, title) {
+  const entry = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), nickname: nick, score: G.score, level: title,
+    date: new Date().toISOString(), legends: G.rescued, duration: Math.round(G.elapsed), win: G.endReason === 'vitoria' };
+  LB.add(entry); G.saved = true; G.entry = entry;
+  RA.saved({ nick, rank: null });
+}
+function myRun() {
+  return G && G.entry ? { nick: player().nick, score: G.entry.score, legends: G.entry.legends, duration: G.entry.duration, date: G.entry.date, win: G.entry.win } : null;
+}
+function showMyPos() {
+  const el = $('#goRk'); el.textContent = '';
+  if (!publicRank() || !G.entry) return;
+  el.textContent = 'Conferindo o ranking geral…';
+  const g0 = G;
+  PR.load({ top: C.publicTop, mine: myRun() }).then(r => {
+    if (G !== g0 || current !== 'gameover') return;
+    el.textContent = r.ok && r.pos ? `${player().nick}, você está em #${r.pos} no ranking geral${r.total ? ' (de ' + fmt(r.total) + ')' : ''}!`
+      : r.ok ? `${player().nick}, sua partida foi para o ranking geral!` : 'Sem conexão agora: sua partida entra no ranking geral assim que a internet voltar.';
+  });
+}
 let rankBack = 'comic';
 function showRankings(back) {
+  if (publicRank()) return showPublicRankings(back);
   const all = LB.all(), top = all.slice(0, C.publicTop), pl = player();
   const mineIdx = pl.nick ? all.findIndex(e => e.nickname === pl.nick) : -1, myId = mineIdx >= 0 ? all[mineIdx].id : null;
   const d = s => { const x = new Date(s); return isNaN(x) ? '' : x.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
@@ -1791,6 +1868,35 @@ function showRankings(back) {
   rankBack = back || 'comic';
   showScreen('rankings');
   const me = $('#rkList tr.me'); if (me) me.scrollIntoView({ block: 'center' });
+}
+function rankTable(list) {
+  const d = s => { const x = new Date(s); return isNaN(x) ? '' : x.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
+  return `<table><thead><tr><th>#</th><th>Nome</th><th style="text-align:right">Pts</th><th>Lendas</th><th>Data</th></tr></thead><tbody>${
+    list.map((e, i) => `<tr class="${e.me ? 'me' : ''}"><td class="n">${i + 1}</td><td><b>${esc(e.nick)}</b>${e.win ? '<span class="win-mark">SHOW</span>' : ''}</td><td class="s">${fmt(e.score)}</td><td class="g">${e.level ?? ''}/${NLEG}</td><td class="d">${d(e.date)}</td></tr>`).join('')
+  }</tbody></table>`;
+}
+let rankReq = 0;
+function showPublicRankings(back) {
+  rankBack = back || 'comic';
+  $('#rkSub').innerHTML = `Top <span id="rkTop">${C.publicTop}</span> · ranking geral`;
+  $('#rkList').innerHTML = '<div class="loading">Carregando o ranking geral…</div>'; $('#rkMine').textContent = '';
+  showScreen('rankings');
+  const req = ++rankReq, pl = player(), mine = back === 'gameover' || back === 'saved' ? myRun() : null;
+  PR.load({ top: C.publicTop, mine }).then(r => {
+    if (req !== rankReq || current !== 'rankings') return;
+    if (!r.ok) {
+      // sem internet: mostra o placar deste aparelho, avisando
+      const all = LB.all().slice(0, C.publicTop).map(e => ({ nick: e.nickname, score: e.score, level: e.legends, date: e.date, win: e.win, me: G && G.entry && e.id === G.entry.id }));
+      $('#rkSub').textContent = 'Sem conexão: placar deste aparelho';
+      $('#rkList').innerHTML = all.length ? rankTable(all) : '<div class="offline">Não deu para carregar o ranking geral. Confira a internet e tente de novo.</div>';
+      $('#rkMine').textContent = '';
+      return;
+    }
+    $('#rkList').innerHTML = r.list.length ? rankTable(r.list) : '<div class="empty">Ninguém no ranking ainda. Seja o primeiro!</div>';
+    $('#rkMine').textContent = r.pos ? `${pl.nick || 'Você'}: #${r.pos}${r.total ? ' de ' + fmt(r.total) : ''}` :
+      pl.nick ? `Jogue uma partida para aparecer como ${pl.nick}.` : 'Jogue uma partida para aparecer no ranking geral.';
+    const me = $('#rkList tr.me'); if (me) me.scrollIntoView({ block: 'center' });
+  });
 }
 function pauseGame() { if (!G || G.state !== 'play') return; G.state = 'paused'; releaseAll(); showScreen('pause'); Sound.musicPause(true); }
 function resumeGame() { if (!G || G.state !== 'paused') return; G.state = 'play'; showScreen(null); Sound.musicPause(false); last = performance.now(); acc = 0; }
@@ -1853,6 +1959,9 @@ $('#bHow').onclick = () => { Sound.unlock(); Sound.sfx('click'); showScreen('how
 $('#bHowBack').onclick = () => { Sound.sfx('click'); showScreen('comic'); };
 $('#bRank').onclick = () => { Sound.unlock(); Sound.sfx('click'); showRankings('comic'); };
 $('#saveForm').onsubmit = saveScore;
+$('#ngForm').onsubmit = nickGateGo;
+$('#ngBack').onclick = () => { Sound.sfx('click'); goTitle(); };
+$('#ngIn').addEventListener('input', e => { const v = e.target.value.toUpperCase(); if (v !== e.target.value) e.target.value = v; $('#ngErr').textContent = ''; });
 $('#nickIn').addEventListener('input', e => { const v = e.target.value.toUpperCase(); if (v !== e.target.value) e.target.value = v; $('#nickErr').textContent = ''; });
 $('#bGoRank').onclick = () => { Sound.sfx('click'); showRankings('gameover'); };
 $('#bSvRank').onclick = () => { Sound.sfx('click'); showRankings('saved'); };

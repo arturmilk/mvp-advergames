@@ -5,6 +5,7 @@ Implementa o mesmo contrato do analytics/apps-script/Code.gs:
   GET  /exec?action=data&token=...   devolve partidas/marcos/eventos/qr para o dashboard
   GET  /exec?action=qr_new|qr_cancel&token=...   QR codes de uso único (dashboard)
   GET  /exec?action=qr_check|qr_use&qr=...&g=...&c=...   conferir/queimar o QR (jogos)
+  GET  /exec?action=ranking&g=...&n=50&p=<player_id>   ranking público (jogos; "banidos" no dev_data.json = aba Banidos)
   POST /exec {"painel": "login"|"dados"|"senha"|"qr_new"|"qr_cancel"|"usuarios"|"redefinir", ...}   painel do cliente
 e serve os arquivos do repositório (jogos e dashboard) na mesma porta.
 
@@ -46,6 +47,93 @@ COLS = {
     'Eventos': ['event_id', 'tipo', 'jogo', 'session_id', 'player_id', 'apelido', 'data', 'detalhe'],
     'QR': ['codigo', 'jogo', 'status', 'criado', 'usado_em', 'player_id', 'acesso', 'nota', 'partida'],
 }
+# cópias de demonstração do portfolio (no Code.gs só entram com JOGOS; aqui o servidor de teste aceita todas)
+GAMES.update({'demo-a-entrega': 'Demo: A Entrega', 'demo-happy-hour': 'Demo: Happy Hour', 'demo-fuga-do-poser': 'Demo: Fuga do Poser', 'demo-busao-do-rock': 'Demo: Busão do Rock'})
+# igual ao RANKING_REGRAS / NICK_FILTRO do Code.gs (ranking público)
+RANKING_REGRAS = {'busao-do-rock': {'max': 100, 'ptsPorSeg': 4, 'minSeg': 5}, 'demo-busao-do-rock': {'max': 100, 'ptsPorSeg': 4, 'minSeg': 5}, '*': {'minSeg': 3}}
+NICK_RE = re.compile(r'^[A-Z0-9-]{1,6}$')
+NICK_CONTAINS = ['morte', 'nazi', 'hitler', 'pinto', 'penis', 'xoxota', 'xota', 'buceta', 'boceta', 'bunda', 'bosta', 'merda',
+    'porra', 'caralh', 'carai', 'foda', 'fode', 'fuder', 'puta', 'puto', 'viado', 'viad', 'cacete', 'piroca', 'xereca',
+    'punhet', 'boquet', 'estupr', 'pedof', 'porno', 'sexo', 'cuzao', 'cuzin', 'arromb', 'otario', 'babaca', 'macaco',
+    'crioul', 'fuck', 'shit', 'bitch', 'dick', 'porn', 'nigg', 'suicid', 'cocain', 'maconh', 'rapariga', 'vagabund',
+    'safad', 'corno', 'broxa', 'brocha', 'peido', 'cagar', 'cagao', 'mijo']
+NICK_EXACT = ['cu', 'ku', 'cus', 'pau', 'rola', 'pica', 'xana', 'xxt', 'kct', 'krl', 'crl', 'fdp', 'vsf', 'tnc', 'pqp', 'vtnc',
+    'tmnc', 'bct', 'ppk', 'cock', 'cum', 'ass', 'sex', 'anal', 'rape', 'kill', 'kkk', 'matar', 'mijar']
+LEET = {'0': 'o', '1': 'i', '2': 'z', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't', '8': 'b', '9': 'g'}
+
+
+def _sq(t):
+    return re.sub(r'(.)\1+', r'\1', t)
+
+
+def nick_formas(s):
+    import unicodedata
+    low = ''.join(c for c in unicodedata.normalize('NFD', str(s).lower()) if not unicodedata.combining(c))
+    leet = re.sub(r'[^a-z]', '', re.sub(r'[0-9]', lambda m: LEET[m.group(0)], low))
+    strip = re.sub(r'[^a-z]', '', low)
+    out = []
+    for f in (leet, strip, _sq(leet), _sq(strip)):
+        if f and f not in out:
+            out.append(f)
+    return out
+
+
+def nick_ofensivo(n):
+    forms = nick_formas(n)
+    for w in NICK_CONTAINS:
+        wf = nick_formas(w)[0]
+        ws = _sq(wf)
+        if any(wf in f or (len(ws) >= 4 and ws in f) for f in forms):
+            return True
+    for w in NICK_EXACT:
+        wfs = nick_formas(w)
+        if any(f in wfs for f in forms):
+            return True
+    return False
+
+
+def ranking(db, q):
+    g = str(q.get('g') or '')
+    if g not in GAMES:
+        return {'ok': False, 'error': 'jogo'}
+    try:
+        n = max(1, min(100, int(float(q.get('n') or 50))))
+    except ValueError:
+        n = 50
+    pid = q.get('p') if ID_RE.match(str(q.get('p') or '')) else ''
+    ban = {str(x).strip().upper() for x in db.get('banidos', [])}
+    R = RANKING_REGRAS.get(g, RANKING_REGRAS['*'])
+    best, recente = {}, {}
+    for r in db['partidas']:
+        if r.get('jogo') != g or r.get('status') != 'finalizada':
+            continue
+        nick = str(r.get('apelido') or '').strip().upper()
+        if not NICK_RE.match(nick) or nick in ban or nick_ofensivo(nick):
+            continue
+        s, sec = float(r.get('pontos') or 0), float(r.get('duracao_s') or 0)
+        if s <= 0 or ('max' in R and s > R['max']) or ('minSeg' in R and sec < R['minSeg']) or ('ptsPorSeg' in R and s / max(sec, 0.1) > R['ptsPorSeg']):
+            continue
+        quem, fim = r.get('player_id') or ('nick:' + nick), str(r.get('fim') or '')
+        if quem not in recente or fim > recente[quem][0]:
+            recente[quem] = (fim, nick)
+        b = best.get(quem)
+        if not b or s > b['s'] or (s == b['s'] and sec < b['t']):
+            best[quem] = {'p': quem, 's': s, 't': round(sec), 'l': float(r.get('nivel') or 0), 'd': fim, 'w': r.get('motivo_fim') == 'vitoria'}
+    lista = []
+    for k, o in best.items():
+        o['a'] = recente[k][1]
+        lista.append(o)
+    lista.sort(key=lambda x: (-x['s'], x['t'], x['d']))
+    me = next(({'pos': i + 1, 's': o['s']} for i, o in enumerate(lista) if pid and o['p'] == pid), None)
+    top = []
+    for o in lista[:n]:
+        e = {k: o[k] for k in ('a', 's', 'l', 'd', 'w', 't')}
+        if pid and o['p'] == pid:
+            e['me'] = True
+        top.append(e)
+    return {'ok': True, 'jogo': g, 'total': len(lista), 'me': me, 'top': top}
+
+
 # igual ao QR_OBRIGATORIO do Code.gs (jogos que só abrem com QR)
 QR_OBRIGATORIO = {'rover', 'happy-hour'}
 ID_RE = re.compile(r'^[a-z0-9]{8,40}$', re.I)
@@ -413,6 +501,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if act == 'qr_use':
                     save(db)
             return self.send_json(res)
+        if act == 'ranking':
+            with lock:
+                db = load()
+            return self.send_json(ranking(db, q))
         if q.get('token') != TOKEN:
             return self.send_json({'ok': False, 'error': 'token'})
         if act == 'qr_new':

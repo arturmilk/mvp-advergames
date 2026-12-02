@@ -7,6 +7,7 @@
  *   Eventos   visitas, cadastros, compartilhamentos
  *   Ranking / Resumo / Tempo até pontuação   abas com fórmulas que se atualizam sozinhas
  *   QR        QR codes de uso único gerados no dashboard (novo → usado no primeiro toque do jogo)
+ *   Ranking público: os jogos leem o top N por GET (action=ranking), sem token. Aba opcional "Banidos" (coluna A = apelido).
  *
  * O dashboard (dashboard/index.html) lê os dados por GET com o token secreto.
  * Painéis de cliente (ex.: painel-maquina-do-mal/) entram com usuário e senha (POST) e só recebem os jogos do cliente (PAINEIS).
@@ -15,12 +16,17 @@
 
 // Todos os jogos conhecidos. Uma planilha pode guardar só alguns: Propriedades do script › JOGOS = ids separados por vírgula
 // (ex.: "fuga-do-poser,busao-do-rock" na planilha da Máquina do Mal). Sem JOGOS = todos. Ids fora da lista são descartados.
-var GAMES = jogosDestaPlanilha_({ 'rover': 'Rover — A Entrega', 'happy-hour': 'Rover Happy Hour', 'fuga-do-poser': 'Máquina do Mal em: Fuga do Poser', 'busao-do-rock': 'Máquina do Mal em: Busão do Rock' });
-function jogosDestaPlanilha_(todos) {
+// As cópias de demonstração do portfolio (demo-*) só entram numa planilha que as liste em JOGOS (ex.: a planilha das demos);
+// sem JOGOS elas ficam de fora, para não aparecerem no dashboard de um cliente.
+var DEMOS = { 'demo-a-entrega': 'Demo: A Entrega', 'demo-happy-hour': 'Demo: Happy Hour', 'demo-fuga-do-poser': 'Demo: Fuga do Poser', 'demo-busao-do-rock': 'Demo: Busão do Rock' };
+var GAMES = jogosDestaPlanilha_({ 'rover': 'Rover — A Entrega', 'happy-hour': 'Rover Happy Hour', 'fuga-do-poser': 'Máquina do Mal em: Fuga do Poser', 'busao-do-rock': 'Máquina do Mal em: Busão do Rock' }, DEMOS);
+function jogosDestaPlanilha_(todos, demos) {
   var p = '';
   try { p = PropertiesService.getScriptProperties().getProperty('JOGOS') || ''; } catch (e) {}
-  var ids = p.split(',').map(function (x) { return x.trim(); }).filter(function (x) { return todos[x]; });
+  var lista = Object.assign({}, todos, demos || {});
+  var ids = p.split(',').map(function (x) { return x.trim(); }).filter(function (x) { return lista[x]; });
   if (!ids.length) return todos;
+  todos = lista;
   var out = {}; ids.forEach(function (x) { out[x] = todos[x]; });
   return out;
 }
@@ -238,6 +244,7 @@ function doGet(e) {
   var p = (e && e.parameter) || {};
   if (p.action === 'ping') return json_({ ok: true, games: GAMES });
   if (p.action === 'qr_check' || p.action === 'qr_use') return json_(qrGame_(p, p.action === 'qr_use'));
+  if (p.action === 'ranking') return json_(ranking_(p));
   var token = PropertiesService.getScriptProperties().getProperty('DASHBOARD_TOKEN');
   if (!token || p.token !== token) return json_({ ok: false, error: 'token' });
   if (p.action === 'qr_new') return json_(qrNew_(p));
@@ -257,6 +264,101 @@ function rows_(sh, cols) {
     cols.forEach(function (c, i) { o[c] = r[i] instanceof Date ? r[i].toISOString() : r[i]; });
     return o;
   });
+}
+
+/* ======================= RANKING PÚBLICO (lido pelos jogos, sem token) ======================= */
+// GET ?action=ranking&g=<jogo>&n=<top>&p=<player_id>  →  { ok, total, top: [{ a, s, l, d, w, t, me }], me: { pos, s } }
+// Entra no ranking: partida FINALIZADA deste jogo, com apelido válido (1 a 6 de A–Z, 0–9, -; sem palavrão; fora da aba
+// Banidos) e que passa nas regras de RANKING_REGRAS. Uma linha por jogador (player_id): a melhor pontuação, com o apelido
+// mais recente dele. O player_id nunca sai daqui (o jogo só recebe "me": true na própria linha).
+// Tirar alguém: escreva o apelido na aba "Banidos" (coluna A) ou troque o status da partida em Partidas para "removida".
+// O resultado fica 60 s em cache (RANKING_CACHE_S); o jogo junta a partida recém-terminada por conta própria.
+var RANKING_MAX = 100;           // top máximo que um jogo pode pedir
+var RANKING_CACHE_S = 60;
+// Regras contra pontuação forjada (qualquer pessoa consegue mandar eventos). max = pontuação máxima possível;
+// ptsPorSeg = pontos por segundo de partida acima disso é impossível; minSeg = duração mínima de uma partida com pontos.
+var RANKING_REGRAS = {
+  'busao-do-rock': { max: 100, ptsPorSeg: 4, minSeg: 5 },       // 10 lendas × 8 + 20 da entrega; bônus de tempo desligado
+  'demo-busao-do-rock': { max: 100, ptsPorSeg: 4, minSeg: 5 },
+  '*': { minSeg: 3 }
+};
+var NICK_RE_ = /^[A-Z0-9-]{1,6}$/;
+// mesmo filtro dos jogos (CONFIG.nickFilter): o filtro do jogo dá para pular mandando o evento à mão, então o servidor confere de novo
+var NICK_FILTRO = {
+  contains: ['morte', 'nazi', 'hitler', 'pinto', 'penis', 'xoxota', 'xota', 'buceta', 'boceta', 'bunda', 'bosta', 'merda',
+    'porra', 'caralh', 'carai', 'foda', 'fode', 'fuder', 'puta', 'puto', 'viado', 'viad', 'cacete', 'piroca', 'xereca',
+    'punhet', 'boquet', 'estupr', 'pedof', 'porno', 'sexo', 'cuzao', 'cuzin', 'arromb', 'otario', 'babaca', 'macaco',
+    'crioul', 'fuck', 'shit', 'bitch', 'dick', 'porn', 'nigg', 'suicid', 'cocain', 'maconh', 'rapariga', 'vagabund',
+    'safad', 'corno', 'broxa', 'brocha', 'peido', 'cagar', 'cagao', 'mijo'],
+  exact: ['cu', 'ku', 'cus', 'pau', 'rola', 'pica', 'xana', 'xxt', 'kct', 'krl', 'crl', 'fdp', 'vsf', 'tnc', 'pqp', 'vtnc',
+    'tmnc', 'bct', 'ppk', 'cock', 'cum', 'ass', 'sex', 'anal', 'rape', 'kill', 'kkk', 'matar', 'mijar']
+};
+function nickFormas_(str) {
+  var LEET = { '0': 'o', '1': 'i', '2': 'z', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't', '8': 'b', '9': 'g' };
+  var low = String(str).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  var leet = low.replace(/[0-9]/g, function (c) { return LEET[c]; }).replace(/[^a-z]/g, ''), strip = low.replace(/[^a-z]/g, '');
+  var sq = function (t) { return t.replace(/(.)\1+/g, '$1'); }, out = [];
+  [leet, strip, sq(leet), sq(strip)].forEach(function (f) { if (f && out.indexOf(f) < 0) out.push(f); });
+  return out;
+}
+function nickOfensivo_(nick) {
+  var forms = nickFormas_(nick);
+  for (var i = 0; i < NICK_FILTRO.contains.length; i++) {
+    var wf = nickFormas_(NICK_FILTRO.contains[i])[0]; if (!wf) continue;
+    var ws = wf.replace(/(.)\1+/g, '$1');
+    if (forms.some(function (f) { return f.indexOf(wf) >= 0 || (ws.length >= 4 && f.indexOf(ws) >= 0); })) return true;
+  }
+  for (var j = 0; j < NICK_FILTRO.exact.length; j++) {
+    var wfs = nickFormas_(NICK_FILTRO.exact[j]);
+    if (forms.some(function (f) { return wfs.indexOf(f) >= 0; })) return true;
+  }
+  return false;
+}
+function ranking_(p) {
+  var g = String(p.g || '');
+  if (!GAMES[g]) return { ok: false, error: 'jogo' };
+  var n = Math.max(1, Math.min(RANKING_MAX, Math.round(Number(p.n) || 50)));
+  var pid = /^[a-z0-9]{8,40}$/i.test(p.p || '') ? p.p : '';
+  var cache = CacheService.getScriptCache(), key = 'rk1_' + g, lista = null, c = cache.get(key);
+  if (c) { try { lista = JSON.parse(c); } catch (e) {} }
+  if (!lista) {
+    lista = rankingMontar_(g);
+    try { cache.put(key, JSON.stringify(lista.slice(0, 400)), RANKING_CACHE_S); } catch (e) {}
+  }
+  var me = null;
+  if (pid) for (var i = 0; i < lista.length; i++) if (lista[i].p === pid) { me = { pos: i + 1, s: lista[i].s }; break; }
+  return {
+    ok: true, jogo: g, total: lista.length, me: me,
+    top: lista.slice(0, n).map(function (r) { var o = { a: r.a, s: r.s, l: r.l, d: r.d, w: r.w, t: r.t }; if (pid && r.p === pid) o.me = true; return o; })
+  };
+}
+function rankingMontar_(g) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('Partidas');
+  if (!sh || sh.getLastRow() < 2) return [];
+  var cols = COLS.Partidas, ix = {};
+  ['session_id', 'jogo', 'player_id', 'apelido', 'fim', 'status', 'pontos', 'duracao_s', 'nivel', 'motivo_fim'].forEach(function (k) { ix[k] = cols.indexOf(k); });
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, ix.motivo_fim + 1).getValues();
+  var ban = {}, bs = ss.getSheetByName('Banidos');
+  if (bs && bs.getLastRow() >= 1) bs.getRange(1, 1, bs.getLastRow(), 1).getValues().forEach(function (r) { var x = String(r[0] || '').trim().toUpperCase(); if (x) ban[x] = 1; });
+  var R = RANKING_REGRAS[g] || RANKING_REGRAS['*'] || {}, porJogador = {}, nickRecente = {};
+  vals.forEach(function (r) {
+    if (r[ix.jogo] !== g || r[ix.status] !== 'finalizada') return;
+    var nick = String(r[ix.apelido] || '').replace(/^'/, '').trim().toUpperCase();
+    if (!NICK_RE_.test(nick) || ban[nick] || nickOfensivo_(nick)) return;
+    var s = Number(r[ix.pontos]) || 0, sec = Number(r[ix.duracao_s]) || 0;
+    if (s <= 0) return;
+    if (R.max != null && s > R.max) return;
+    if (R.minSeg != null && sec < R.minSeg) return;
+    if (R.ptsPorSeg != null && s / Math.max(sec, 0.1) > R.ptsPorSeg) return;
+    var fim = r[ix.fim] instanceof Date ? r[ix.fim] : new Date(r[ix.fim] || 0), quem = String(r[ix.player_id] || '') || ('nick:' + nick);
+    var nr = nickRecente[quem];
+    if (!nr || fim > nr.fim) nickRecente[quem] = { fim: fim, nick: nick };
+    var best = porJogador[quem];
+    if (!best || s > best.s || (s === best.s && sec < best.t)) porJogador[quem] = { p: quem, s: s, t: Math.round(sec), l: Number(r[ix.nivel]) || 0, d: isNaN(fim) ? '' : fim.toISOString(), w: r[ix.motivo_fim] === 'vitoria' };
+  });
+  var lista = Object.keys(porJogador).map(function (k) { var o = porJogador[k]; o.a = nickRecente[k].nick; return o; });
+  lista.sort(function (x, y) { return y.s - x.s || x.t - y.t || String(x.d).localeCompare(String(y.d)); });  // empate: quem fez mais rápido
+  return lista;
 }
 
 /* ======================= QR CODE DE USO ÚNICO ======================= */

@@ -198,6 +198,8 @@ const CONFIG = {
     quitTitle: 'Viagem encerrada',
     retry: 'TENTAR NOVAMENTE',
     savedTitle: 'Nome gravado!',
+    // tela do apelido antes da 1ª partida (ranking público)
+    nickGateText: 'Todo mundo que joga entra no ranking geral. Escolha como você vai aparecer lá:',
     playedMsg: 'Valeu por jogar! É uma partida por vez que o link é aberto. Confira o ranking.',
     playedMsgDevice: 'Valeu por jogar! Cada aparelho tem direito a uma partida. Confira o ranking.',
     footer: 'Um jogo da Máquina do Mal.'
@@ -235,9 +237,24 @@ const CONFIG = {
     }
   },
 
-  /* ---------- Placar local (o ranking geral fica na planilha) ---------- */
+  /* ---------- Ranking público (ranking-publico.js + Code.gs action=ranking) ----------
+     public: true = o ranking do jogo é o GERAL (todo mundo que joga), lido da planilha pelo mesmo endereço do analytics.
+             false = volta ao placar só deste aparelho.
+     askNickFirst: quem ainda não tem apelido escolhe um antes da 1ª partida; depois, TODA partida terminada entra no ranking
+                   (uma linha por jogador, com a melhor pontuação e o apelido mais recente).
+     endpoint/game: vazio = usa analytics.endpoint e analytics.game. Sem internet, o jogo mostra o placar do aparelho.
+     O Code.gs descarta pontuação impossível (RANKING_REGRAS: máx. 100 pts, até 4 pts/s) e apelidos da aba "Banidos". */
+  ranking: {
+    public: true,
+    askNickFirst: true,
+    endpoint: '',
+    game: '',
+    timeoutMs: 9000
+  },
+
+  /* ---------- Placar local (fica como reserva sem internet e no painel admin deste aparelho) ---------- */
   leaderboardMax: 100,
-  publicTop: 50,
+  publicTop: 50,           // quantos aparecem na tela de ranking (máx. 100)
   nickPattern: '^[A-Z0-9-]{1,6}$', // depois de converter para maiúsculas
   storageKeys: {           // prefixo br_ (o domínio é dividido com os outros jogos; não troque)
     leaderboard: 'br_leaderboard',

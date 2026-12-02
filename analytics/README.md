@@ -312,3 +312,27 @@ antigo texto "montaggio · advergames". Nos painéis vai **só o selo**, sem o c
 O código é o `montaggio-selo.js` da raiz (`../montaggio-selo.js`); a configuração fica em `montaggio` no `config.js` de cada
 painel (`enabled`, `byText`, `places`). O selo herda a cor do rodapé, então acompanha o tema claro e o escuro.
 Testado no Chromium com os dados de exemplo, em 360 px e 1280 px, claro e escuro: sem rolagem horizontal, console limpo.
+
+## 12. Ranking público (02/12/2026)
+Os jogos podem ler o ranking geral direto da planilha: `GET /exec?action=ranking&g=<jogo>&n=<top>&p=<player_id>`, **sem token**
+(o resultado só tem apelido, pontos, nível, data, se zerou e a duração; o `player_id` nunca sai do servidor). Quem usa hoje:
+`busao-do-rock` (via `busao-do-rock/ranking-publico.js`) e as cópias de demonstração do portfolio (`demo-*`).
+
+* **Quem entra:** partida `finalizada`, com apelido válido (1 a 6 de A–Z, 0–9, hífen; sem palavrão pelo mesmo filtro dos jogos,
+  `NICK_FILTRO`), fora da aba **Banidos** (coluna A, opcional) e dentro das `RANKING_REGRAS` do jogo (Busão: até 100 pts, até 4 pts/s,
+  pelo menos 5 s; os outros: pelo menos 3 s). Uma linha por jogador: a melhor pontuação, com o apelido mais recente.
+* **Tirar alguém:** apelido na aba Banidos (vale para todos os jogos da planilha) ou `status` da partida = `removida`.
+* **Cache:** 60 s (`RANKING_CACHE_S`). O jogo junta a partida recém-terminada por conta própria.
+* **Jogos de demonstração** (`demo-a-entrega`, `demo-happy-hour`, `demo-fuga-do-poser`, `demo-busao-do-rock`): ficam fora de
+  qualquer planilha que não os liste em `JOGOS`, então não aparecem no dashboard da Rover nem da Máquina do Mal.
+* `dev_server.py` responde `action=ranking` igual (o campo `banidos` do `dev_data.json` faz o papel da aba Banidos).
+
+**Passos manuais (Arthur, conta emailmontaggio@gmail.com):**
+1. Colar o `Code.gs` novo nos **dois** projetos (`jogos` e `jogos - Máquina do Mal`) › salvar › **Implantar › Gerenciar implantações ›
+   ✏️ › Versão: Nova versão › Implantar** em cada um (não "Nova implantação": o `/exec` precisa continuar o mesmo). Até isso, o
+   Busão mostra "Sem conexão" no ranking e cai no placar do aparelho; os dados das partidas continuam chegando normalmente.
+2. **Planilha das demos:** criar uma planilha nova (ex.: "Demos Montaggio — ranking"), Extensões › Apps Script › colar o mesmo
+   `Code.gs`, propriedade do script `JOGOS = demo-a-entrega,demo-happy-hour,demo-fuga-do-poser,demo-busao-do-rock`, rodar `setup`,
+   **Implantar › Nova implantação › App da Web** (Executar como: eu; Quem pode acessar: qualquer pessoa) e colar o `/exec` em
+   `DEMO_RANKING` no `config.js` de cada demo do portfolio. Enquanto estiver vazio, as demos ficam como antes (placar do aparelho).
+

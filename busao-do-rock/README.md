@@ -161,6 +161,29 @@ de girar do próprio jogo. Se o som ainda estiver travado, aparece "Toque para c
 Não é tela cheia de verdade: pode sobrar uma faixa com o domínio e a barra pode voltar com um gesto do sistema.
 Opções em `CONFIG.softFullscreen` (`enabled`, textos, `container`, `rotateSelector`, `threshold`, `screenTolerance`, `extraScroll`, `rotateDelay`).
 
+### Ranking público (02/12/2026)
+O ranking do jogo é o **ranking geral**: todo mundo que joga aparece, e não mais só quem joga no mesmo aparelho.
+* **Apelido antes da 1ª partida:** quem ainda não tem apelido vê a tela "Seu nome no ranking" depois de COMEÇAR (mesmo filtro
+  de palavrões e as mesmas regras de 1 a 6 letras, números ou hífen). O apelido fica no aparelho (`br_player`), então a tela
+  aparece só uma vez. O botão "Bora!" continua dentro do toque, por isso a tela cheia e o som seguem liberados.
+* **Toda partida entra:** o evento `end` já leva o apelido para a planilha, e o fim da partida mostra
+  "ROCK, você está em #4 no ranking geral (de 120)!". O formulário de gravar sumiu e não há botão de trocar apelido (pedido do Arthur,
+  02/12): o apelido escolhido na 1ª partida vale para as próximas.
+* **Tela de ranking:** "Top 50 · ranking geral", lida da planilha pelo `ranking-publico.js` (GET `action=ranking` no mesmo `/exec`
+  do analytics, sem token). Uma linha por jogador (`player_id`), com a melhor pontuação. A linha do jogador fica destacada.
+* **Sem internet:** o fim avisa "sua partida entra no ranking geral assim que a internet voltar" (a fila do analytics reenvia) e a
+  tela de ranking mostra o placar deste aparelho com o aviso "Sem conexão".
+* **Atraso:** o servidor guarda o ranking 60 s em cache. A partida que acabou de terminar é juntada no próprio aparelho, então o
+  jogador já se vê na posição certa; os outros jogadores veem a mudança em até 1 minuto.
+* **Pontuação falsa:** sem servidor próprio, qualquer pessoa consegue mandar eventos. O `Code.gs` descarta do ranking partidas acima
+  de 100 pontos, com mais de 4 pontos por segundo ou com menos de 5 s (`RANKING_REGRAS`), e confere de novo o filtro de apelidos.
+  Para tirar alguém: escreva o apelido na aba **Banidos** da planilha (coluna A; crie a aba se não existir) ou troque o `status`
+  da partida em Partidas para `removida`. Antes de premiar, confira a duração e os marcos na planilha.
+* Configuração em `ranking` no `config.js` (`public: false` volta ao placar do aparelho; `askNickFirst`; `endpoint`/`game` vazios =
+  os do analytics) e `publicTop` (quantos aparecem, até 100). O painel admin (`/?admin=true`) continua mostrando só este aparelho.
+* **Depende da nova versão do Apps Script** (passo manual): sem ela, o `/exec` publicado não conhece `action=ranking` e o jogo
+  cai no aviso "Sem conexão" com o placar do aparelho. Veja `analytics/README.md` § 12.
+
 ### QR code
 `ticket.quietWait: true`: o jogo confere e valida o QR **sem** a tela "Conferindo/Validando o QR code" (a regra de uma partida por QR e os
 avisos de QR usado, inválido ou cancelado continuam iguais). A opção é nova no `ticket.js` (as 4 cópias continuam idênticas); nos outros
@@ -277,7 +300,7 @@ Cada lenda tem um campo `image` no `config.js`. Vazio = boneco provisório (hoje
 |---|---|
 | `br_leaderboard` | até 100 `{ id, nickname, score, level, date, legends, duration, win }` |
 | `br_stats` | `{ games, totalScore, best, totalLeg, totalTime, wins, goals }` |
-| `br_banned`, `br_player`, `br_settings` | banidos, recorde/último apelido, som |
+| `br_banned`, `br_player`, `br_settings` | banidos, recorde/apelido do ranking geral, som |
 | `br_played` | só com `onePlayPer` `'visit'` (sessionStorage) ou `'device'` |
 | `br_admin_session` | (sessionStorage) login do admin |
 
@@ -558,6 +581,25 @@ para a planilha). Rota com `__bus.seed(11)` (a Rita é a 4ª).
 
 Não testado: celular físico.
 
+### Testes do ranking público (02/12/2026)
+
+Chromium (Playwright) com WebGL por software, deitado, three.js r128 servido localmente, `python analytics/dev_server.py`
+(porta 8790) com `?analytics=http://localhost:8790/exec`. A lógica do `Code.gs` (`ranking_`) também foi rodada no Node com a planilha
+simulada. Nada foi para a planilha real.
+
+| # | Cenário | Resultado |
+|---|---|---|
+| 70 | Ranking na abertura | 740×360, 844×390 e 932×430: "Top 50 · ranking geral" com os jogadores de outros aparelhos ✔ |
+| 71 | Apelido antes de jogar | COMEÇAR abre "Seu nome no ranking"; `p3n1s` recusado; `ROCK0` aceito e a contagem 3-2-1 começa ✔ |
+| 72 | Fim da partida | 3 lendas, 24 pts: "ROCK0, você está em #4 no ranking geral (de 5)!", sem formulário; sem rolagem horizontal ✔ |
+| 73 | Ranking depois de jogar | Linha do jogador destacada na posição certa; "ROCK0: #4 de 5" ✔ |
+| 74 | Sem troca de apelido | O botão "Trocar apelido" foi retirado (02/12); o fim mostra só a posição ✔ |
+| 75 | Servidor | Melhor pontuação por jogador com o apelido mais recente; descartados: 100 pts em 1 s, 999 pts, `B0STA`, apelido na aba Banidos, partida `bloqueada`, partida sem apelido; jogo de outra planilha = erro ✔ |
+| 76 | Sem internet | Fim: aviso "Sem conexão agora..."; ranking: "Sem conexão: placar deste aparelho" ✔ |
+| 77 | Console | Sem erros do jogo (só os avisos de desempenho do WebGL por software) ✔ |
+
+Não testado: celular físico e o Apps Script de verdade (depende da nova versão publicada).
+
 ## 8. Pendências antes de divulgar
 
 1. **Pessoas reais e falas — conferir com o jurídico antes de circular.** O jogo usa nomes de artistas reais (Ozzy Osbourne,
@@ -569,6 +611,7 @@ Não testado: celular físico.
 3. **Tom:** o balão do quadro 2 diz "Puta merda!" (texto do briefing). Ajustável em `comic.panels[1].line`.
 4. **Apps Script:** registrar o id `busao-do-rock` em `GAMES`, publicar nova versão e incluir no dashboard (§ 6).
 5. **Senhas do admin** (públicas no `config.js`).
-6. **LGPD:** o jogo envia apelido (se gravado), pontos e tipo de aparelho, sem tela de privacidade, como os outros jogos.
+6. **LGPD:** o jogo envia apelido, pontos e tipo de aparelho, sem tela de privacidade, como os outros jogos. Com o ranking público,
+   o apelido de todo mundo que joga fica visível para qualquer pessoa: vale um aviso curto na tela do apelido ou uma política de privacidade.
 7. **Dependência de CDN:** o Three.js vem do cdnjs; sem internet na primeira visita o jogo não abre (as texturas e o resto ficam
    no cache do PWA).
